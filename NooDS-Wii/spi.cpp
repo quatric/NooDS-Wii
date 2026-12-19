@@ -246,12 +246,16 @@ void Spi::writeSpiData(uint8_t value) {
                     // IRQ lock: read micBuffer/micBufSize/micCycles/micStep
                     // atomically with sendMicData writes.
                     PPCIrqState st = PPCIrqLockByMsr();
-                    size_t index = std::min<size_t>(
-                        (core->globalCycles - micCycles) / micStep,
-                        micBufSize);
-                    micSample = (micBufSize > 0)
-                        ? ((micBuffer[index] >> 4) + 0x800)
-                        : 0;
+                    if (micBufSize > 0) {
+                        // Clamp to the last sample: index == micBufSize is one past the end.
+                        size_t index = std::min<size_t>(
+                            (core->globalCycles - micCycles) / micStep,
+                            micBufSize - 1);
+                        micSample = (micBuffer[index] >> 4) + 0x800;
+                    } else {
+                        // No source: the 12-bit ADC idles at mid-scale, not zero.
+                        micSample = 0x800;
+                    }
                     PPCIrqUnlockByMsr(st);
 
                     spiData = micSample >> 5;

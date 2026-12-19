@@ -38,6 +38,7 @@
 #include "wii_video.h"
 #include "wii_audio.h"
 #include "core.h"
+#include "mic.h"
 
 #include "settings.h"
 
@@ -1481,6 +1482,7 @@ static sptr EmulatorThreadMain(void* /*arg*/) {
                     ndsCore->input.releaseScreen();
                 }
             }
+            Mic_Feed(ndsCore->spi);
 
 #if NOODS_TEST_FAST
             // Keep the raster regression deterministic even if a test UI changes settings.
@@ -2162,6 +2164,7 @@ static void ScanWiiInputs() {
         KThreadJoin(&emulatorThread);
         ShutdownAudio();
         StopAndDeleteCore();
+        Mic_Shutdown();
         exit(0);
     }
 
@@ -2464,6 +2467,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
     PAD_Init();
     WPAD_Init();
+    Mic_Init(); // optional: a USB microphone, if one is attached
 
     InitializeNDS();
 
