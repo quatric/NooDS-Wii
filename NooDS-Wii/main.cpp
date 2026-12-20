@@ -39,6 +39,18 @@
 #include "wii_audio.h"
 #include "core.h"
 #include "mic.h"
+#include <wiiupdate.h> // libwiiupdate: GitHub release check and in-place update
+
+// Where the update check looks, and the version this build reports (see Makefile).
+#ifndef NOODS_UPDATE_OWNER
+#define NOODS_UPDATE_OWNER "quatric"
+#endif
+#ifndef NOODS_UPDATE_REPO
+#define NOODS_UPDATE_REPO "NooDS-Wii"
+#endif
+#ifndef NOODS_UPDATE_VERSION
+#define NOODS_UPDATE_VERSION "2.1"
+#endif
 
 #include "settings.h"
 
@@ -2136,6 +2148,59 @@ static void DrawSettingsOverlay() {
         romLoaded ? "Live Preview Active" : "ROM Browser Ready");
 }
 
+// Clean shutdown, shared by HOME and "update installed, return to the loader".
+static void QuitApp() {
+    runEmulatorThread = false;
+    PPCCompilerBarrier();
+    KThreadJoin(&emulatorThread);
+    ShutdownAudio();
+    StopAndDeleteCore();
+    Mic_Shutdown();
+    WIIUPDATE_Cancel();
+    exit(0);
+}
+
+// Update popup (libwiiupdate). Shown on the overlay, only over the file browser.
+static wiiupdate_popup g_updatePopup;
+static bool            g_updatePopupOpen = false;
+
+static void DrawUpdatePopup() {
+    const int COLS = 32; // overlay is 256 px wide, 8 px glyphs
+    const wiiupdate_popup &p = g_updatePopup;
+    Wii_DebugOverlayPrint(0, "%s", p.title);
+    // Word-wrap the message over rows 1 and 2.
+    char l1[COLS + 1], l2[COLS + 1];
+    const char *t = p.text;
+    size_t n = strlen(t);
+    if (n <= (size_t)COLS) {
+        snprintf(l1, sizeof l1, "%s", t);
+        l2[0] = '\0';
+    } else {
+        size_t cut = COLS;
+        for (size_t i = COLS; i > 0; i--) {
+            if (t[i] == ' ') { cut = i; break; }
+        }
+        snprintf(l1, sizeof l1, "%.*s", (int)cut, t);
+        const char *rest = t + cut;
+        while (*rest == ' ') rest++;
+        snprintf(l2, sizeof l2, "%s", rest);
+    }
+    Wii_DebugOverlayPrint(1, "%s", l1);
+    Wii_DebugOverlayPrint(2, "%s", l2[0] ? l2 : " ");
+    if (p.progress >= 0) {
+        char bar[21];
+        int filled = std::min(20, std::max(0, p.progress / 5));
+        for (int i = 0; i < 20; i++) bar[i] = (i < filled) ? '#' : '.';
+        bar[20] = '\0';
+        Wii_DebugOverlayPrint(3, "[%s] %3d%%", bar, p.progress);
+    } else {
+        Wii_DebugOverlayPrint(3, "%s", (p.detail && p.detail[0]) ? p.detail : " ");
+    }
+    Wii_DebugOverlayPrint(4, "%s", (p.hint && p.hint[0]) ? p.hint : " ");
+    for (int row = 5; row < 8; row++)
+        Wii_DebugOverlayPrint(row, " ");
+}
+
 static void ScanWiiInputs() {
     ControllerState cs;
     PollControllers(cs);
@@ -2159,13 +2224,25 @@ static void ScanWiiInputs() {
 
     // HOME always quits cleanly.
     if ((pressed & WPAD_BUTTON_HOME) || (pressed & WPAD_CLASSIC_BUTTON_HOME)) {
-        runEmulatorThread = false;
-        PPCCompilerBarrier();
-        KThreadJoin(&emulatorThread);
-        ShutdownAudio();
-        StopAndDeleteCore();
-        Mic_Shutdown();
-        exit(0);
+        QuitApp();
+    }
+    // -----------------------------------------------------------------------
+    // Update popup — only over the file browser, so it never takes the
+    // buttons of a running game. A/B come from the Wii Remote, Classic
+    // Controller or GameCube pad.
+    // -----------------------------------------------------------------------
+    g_updatePopupOpen = false;
+    if (showFileBrowser && !showSettingsMenu) {
+        u32 down = pressed;
+        if ((pressed & WPAD_CLASSIC_BUTTON_A) || (gcPressed & PAD_BUTTON_A)) down |= WPAD_BUTTON_A;
+        if ((pressed & WPAD_CLASSIC_BUTTON_B) || (gcPressed & PAD_BUTTON_B)) down |= WPAD_BUTTON_B;
+        const int st = WIIUPDATE_Popup(down, &g_updatePopup);
+        if (st == WIIUPDATE_POPUP_EXIT)
+            QuitApp(); // update installed: back to the loader
+        if (st == WIIUPDATE_POPUP_OPEN) {
+            g_updatePopupOpen = true;
+            return;
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2460,7 +2537,7 @@ static void ScanWiiInputs() {
     }
 }
 
-int main(int /*argc*/, char** /*argv*/) {
+int main(int argc, char** argv) {
     PPCExcptCurPanicFn = NoodsPanicHandler;
     Wii_VideoInit();
     InitializeMem2Arena();
@@ -2470,6 +2547,11 @@ int main(int /*argc*/, char** /*argv*/) {
     Mic_Init(); // optional: a USB microphone, if one is attached
 
     InitializeNDS();
+
+    // Background release check; a popup appears over the file browser if a
+    // newer release exists. Failures (no network, no releases) are silent.
+    WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : nullptr);
+    WIIUPDATE_Start(NOODS_UPDATE_OWNER, NOODS_UPDATE_REPO, NOODS_UPDATE_VERSION);
 
     while (true) {
 #if NOODS_BENCH_HW
@@ -2534,10 +2616,13 @@ int main(int /*argc*/, char** /*argv*/) {
         // Overlay — settings menu takes all 8 lines when open; Hide Top Menu
         // suppresses the entire top-left box until re-opened via hotkey.
         // -------------------------------------------------------------------
-        const bool shouldShowOverlay = showSettingsMenu || (s_hideTopMenu == 0);
+        const bool shouldShowOverlay = showSettingsMenu || g_updatePopupOpen || (s_hideTopMenu == 0);
         Wii_DebugOverlaySetEnabled(shouldShowOverlay);
         if (shouldShowOverlay) {
-            if (showSettingsMenu) {
+            if (g_updatePopupOpen) {
+                DrawUpdatePopup();
+            }
+            else if (showSettingsMenu) {
                 DrawSettingsOverlay();
             }
             else if (showFileBrowser) {
