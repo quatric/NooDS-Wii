@@ -108,6 +108,46 @@ V130_JIT ?= 1
 V130_GX ?= 1
 LTO_JOBS ?= 2
 EXTRA_DEFS ?=
+# quatric/libwiiinput and quatric/libwiiupdate are git submodules under libs/
+# (git submodule update --init). 0 falls back to the in-tree WPAD/PAD polling
+# (WII_INPUT) or leaves out the GitHub update check (WII_UPDATE), so the same
+# tree can be A/B timed. Each setting builds into its own folder.
+WII_INPUT  ?= 1
+WII_UPDATE ?= 1
+# Version the update check compares against the newest GitHub release tag.
+APP_VERSION ?= $(or $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//'),0.0.0)
+# GitHub repo the update check reads releases from (only changed to test the popup).
+UPDATE_OWNER ?= quatric
+UPDATE_REPO  ?= NooDS-Wii
+ifneq ($(filter-out 0 1,$(WII_INPUT)),)
+  $(error WII_INPUT must be 0 or 1, not "$(WII_INPUT)")
+endif
+ifneq ($(filter-out 0 1,$(WII_UPDATE)),)
+  $(error WII_UPDATE must be 0 or 1, not "$(WII_UPDATE)")
+endif
+LIBWIIINPUT_DIR  := libs/libwiiinput
+LIBWIIUPDATE_DIR := libs/libwiiupdate
+LIBWIIINPUT_A    := $(LIBWIIINPUT_DIR)/lib/libinput-wii.a
+LIBWIIUPDATE_A   := $(LIBWIIUPDATE_DIR)/lib/libwiiupdate.a
+LIB_DEFS :=
+LIB_LIBS :=
+LIB_DEPS :=
+ifeq ($(WII_INPUT),1)
+  ifeq ($(wildcard $(LIBWIIINPUT_DIR)/Makefile),)
+    $(error libs/libwiiinput is empty: run git submodule update --init, or build with WII_INPUT=0)
+  endif
+  LIB_DEFS += -DNOODS_LIBWIIINPUT=1 -I$(LIBWIIINPUT_DIR)/include
+  LIB_LIBS += -L$(LIBWIIINPUT_DIR)/lib -linput-wii
+  LIB_DEPS += $(LIBWIIINPUT_A)
+endif
+ifeq ($(WII_UPDATE),1)
+  ifeq ($(wildcard $(LIBWIIUPDATE_DIR)/Makefile),)
+    $(error libs/libwiiupdate is empty: run git submodule update --init, or build with WII_UPDATE=0)
+  endif
+  LIB_DEFS += -DNOODS_LIBWIIUPDATE=1 -DNOODS_APP_VERSION=\"$(APP_VERSION)\" -DNOODS_UPDATE_OWNER=\"$(UPDATE_OWNER)\" -DNOODS_UPDATE_REPO=\"$(UPDATE_REPO)\" -I$(LIBWIIUPDATE_DIR)/include
+  LIB_LIBS += -L$(LIBWIIUPDATE_DIR)/lib -lwiiupdate
+  LIB_DEPS += $(LIBWIIUPDATE_A)
+endif
 
 ifeq ($(GBA_AFFINE_VERIFY),1)
   ifneq ($(GBA_AFFINE_WINDOW),1)
@@ -151,7 +191,7 @@ CXXFLAGS += -O3 -fno-rtti -MMD -MP \
 -DNOODS_V172_OPT -DNOODS_V174_OPT -DNOODS_V175_OPT -DNOODS_V176_OPT -DNOODS_V177_OPT -DNOODS_V178_OPT -DNOODS_V180_OPT \
 $(JIT_DEFS) \
 $(BROWSER_DEFS) \
-$(TEST_DEFS) $(EXTRA_DEFS) \
+$(TEST_DEFS) $(EXTRA_DEFS) $(LIB_DEFS) \
 $(INCLUDES) $(MACHDEP) \
 -finline-limit=1000 -fgcse-after-reload -fpredictive-commoning -ftree-vectorize -flto=$(LTO_JOBS) -fno-stack-protector
 LDFLAGS += -flto=$(LTO_JOBS) -fuse-linker-plugin -Wl,--gc-sections
@@ -211,6 +251,15 @@ endif
 ifneq ($(GBA_DEDICATED),0)
   CONFIG_TAG := d_$(CONFIG_TAG)
 endif
+ifeq ($(WII_INPUT),0)
+  CONFIG_TAG := $(CONFIG_TAG)_noinput
+endif
+ifeq ($(WII_UPDATE),0)
+  CONFIG_TAG := $(CONFIG_TAG)_noupdate
+endif
+ifneq ($(UPDATE_REPO),NooDS-Wii)
+  CONFIG_TAG := $(CONFIG_TAG)_upd$(UPDATE_REPO)v$(APP_VERSION)
+endif
 BUILDDIR   := build_$(CONFIG_TAG)
 TARGET     := NooDS-Wii
 CONFIG_OUT := $(TARGET)_$(CONFIG_TAG)
@@ -221,7 +270,7 @@ LDFLAGS += $(CXXFLAGS) \
 -L$(DEVKITPRO)/portlibs/ppc/lib \
 -L$(DEVKITPRO)/libogc/lib \
 -L$(DEVKITPRO)/libogc/lib/wii \
--lwiikeyboard -lfat -lwiiuse -lbte -logc -lm
+$(LIB_LIBS) -lwiikeyboard -lfat -lwiiuse -lbte -logc -lm
 
 EXCLUDE    :=
 SRCDIR     := NooDS-Wii
@@ -245,7 +294,7 @@ all: $(CONFIG_OUT).dol
 $(CONFIG_OUT).dol: $(CONFIG_OUT).elf
 	$(ELF2DOL) $< $@
 
-$(CONFIG_OUT).elf: $(OBJECTS)
+$(CONFIG_OUT).elf: $(OBJECTS) | $(LIB_DEPS)
 	$(CC) $^ -o $@ $(LDFLAGS)
 
 $(BUILDDIR)/%.o: %.cpp
@@ -256,7 +305,22 @@ $(BUILDDIR)/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) -c $< -o $@ $(CXXFLAGS)
 
+# The libraries are built with the same devkitPPC and libogc as the app. Their
+# own Makefiles decide what is stale; the archives are order-only prerequisites.
+.PHONY: libwiiinput libwiiupdate
+$(LIBWIIINPUT_A): libwiiinput
+	@:  # empty recipe: keeps devkitPro's %.a pattern rule (gcc-ar) away
+libwiiinput:
+	$(MAKE) -C $(LIBWIIINPUT_DIR) LIBOGC=$(DEVKITPRO)/libogc WITH_HIDPADS=1 WITH_GCADAPTER=1
+
+$(LIBWIIUPDATE_A): libwiiupdate
+	@:  # empty recipe: keeps devkitPro's %.a pattern rule (gcc-ar) away
+libwiiupdate:
+	$(MAKE) -C $(LIBWIIUPDATE_DIR) LIBOGC=$(DEVKITPRO)/libogc
+
 clean:
+	-$(MAKE) -C $(LIBWIIINPUT_DIR) clean
+	-$(MAKE) -C $(LIBWIIUPDATE_DIR) clean
 	rm -rf $(BUILDDIR) $(CONFIG_OUT).elf $(CONFIG_OUT).dol $(CONFIG_OUT).elf.map $(TARGET).elf $(TARGET).dol $(TARGET).elf.map
 
 clean-all:
