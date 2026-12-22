@@ -99,7 +99,7 @@ static KThread *g_emulatorThreadHandle = nullptr;
 
 void InitializeMem2Arena()
 {
-    // libogc2 lets malloc/memalign/free use MEM1 and MEM2 (_sbrk_r)
+    // libogc 3.x (tuxedo) unifies MEM1 + MEM2 inside malloc/memalign/free (_sbrk_r)
     // while leaving Arena2Hi available for WPAD_Init() Bluetooth HCI & USBStorage.
 }
 
@@ -144,12 +144,6 @@ void Noods_MEM2_Free(void *ptr)
     free(ptr);
 }
 
-// libogc2 hands all of MEM1 to malloc before main when this is 1 or more, which leaves nothing for
-// the shared JIT arena. Start at 0, then main sets it to 1: malloc then takes MEM1 as it needs it
-// and moves on to MEM2.
-extern "C" {
-u32 MALLOC_MEM2 = 0;
-}
 
 #if NOODS_ALLOC_TRACE
 extern "C" void *__real_malloc(size_t);
@@ -3339,7 +3333,6 @@ static void ScanWiiInputs()
 
 int main(int argc, char **argv)
 {
-    MALLOC_MEM2 = 1;
     Wii_VideoInit();
     msMark(0);
     InitializeMem2Arena();

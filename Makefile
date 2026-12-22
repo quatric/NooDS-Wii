@@ -2,7 +2,7 @@
 export DEVKITPRO ?= /opt/devkitpro
 export DEVKITPPC	:= $(DEVKITPRO)/devkitPPC
 export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITPPC)/bin:$(PATH)
-include $(DEVKITPRO)/libogc2/wii_rules
+include $(DEVKITPPC)/wii_rules
 
 JIT       ?= 1
 BLOCKS    ?= 1
@@ -332,7 +332,7 @@ endif
 ifneq ($(UPDATE_REPO),NooDS-Wii)
   CONFIG_TAG := $(CONFIG_TAG)_upd$(UPDATE_REPO)v$(APP_VERSION)
 endif
-BUILDDIR   := build_ogc2_$(CONFIG_TAG)
+BUILDDIR   := build_$(CONFIG_TAG)
 TARGET     := NooDS-Wii
 CONFIG_OUT := $(TARGET)_$(CONFIG_TAG)
 
@@ -388,26 +388,33 @@ $(BUILDDIR)/%.o: %.S
 
 # The libraries are built with the same devkitPPC and libogc as the app. Their
 # own Makefiles decide what is stale; the archives are order-only prerequisites.
-.PHONY: libwiiinput libwiiupdate libwiiosk
+.PHONY: libwiiinput libwiiupdate
 $(LIBWIIINPUT_A): libwiiinput
 	@:  # empty recipe: keeps devkitPro's %.a pattern rule (gcc-ar) away
 libwiiinput:
-	$(MAKE) -C $(LIBWIIINPUT_DIR) LIBOGC=$(DEVKITPRO)/libogc2/wii $(LIBWIIINPUT_OPTS)
+	$(MAKE) -C $(LIBWIIINPUT_DIR) LIBOGC=$(DEVKITPRO)/libogc $(LIBWIIINPUT_OPTS)
 
 $(LIBWIIUPDATE_A): libwiiupdate
 	@:  # empty recipe: keeps devkitPro's %.a pattern rule (gcc-ar) away
 libwiiupdate:
-	$(MAKE) -C $(LIBWIIUPDATE_DIR) LIBOGC=$(DEVKITPRO)/libogc2/wii
+	$(MAKE) -C $(LIBWIIUPDATE_DIR) LIBOGC=$(DEVKITPRO)/libogc
 
-$(LIBWIIOSK_A): libwiiosk
-	@:  # empty recipe: keeps devkitPro's %.a pattern rule (gcc-ar) away
-libwiiosk:
-	$(MAKE) -C $(LIBWIIOSK_DIR) lib/libwiiosk.a
+# libwiiosk's own Makefile includes libogc2's wii_rules, so its sources are compiled here against libogc.
+LIBWIIOSK_SRCS := $(filter-out $(LIBWIIOSK_DIR)/source/osk_sdl.c $(LIBWIIOSK_DIR)/source/osk_syswiiu.c, \
+                  $(wildcard $(LIBWIIOSK_DIR)/source/*.c) $(wildcard $(LIBWIIOSK_DIR)/source/dict/*.c))
+LIBWIIOSK_OBJS := $(patsubst $(LIBWIIOSK_DIR)/source/%.c,$(BUILDDIR)/libwiiosk/%.o,$(LIBWIIOSK_SRCS))
+-include $(LIBWIIOSK_OBJS:.o=.d)
+$(BUILDDIR)/libwiiosk/%.o: $(LIBWIIOSK_DIR)/source/%.c
+	@mkdir -p $(dir $@)
+	$(PREFIX)gcc -c $< -o $@ -O2 -Wall -Wextra -Wno-unused-parameter $(MACHDEP) \
+	  -I$(LIBWIIOSK_DIR)/include -I$(LIBOGC_INC) -MMD -MP
+$(LIBWIIOSK_A): $(LIBWIIOSK_OBJS)
+	@mkdir -p $(dir $@)
+	$(PREFIX)ar rcs $@ $^
 
 clean:
 	-$(MAKE) -C $(LIBWIIINPUT_DIR) clean
 	-$(MAKE) -C $(LIBWIIUPDATE_DIR) clean
-	-$(MAKE) -C $(LIBWIIOSK_DIR) clean
 	rm -rf $(BUILDDIR) $(CONFIG_OUT).elf $(CONFIG_OUT).dol $(CONFIG_OUT).elf.map $(TARGET).elf $(TARGET).dol $(TARGET).elf.map
 
 clean-all:

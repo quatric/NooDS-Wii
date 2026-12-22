@@ -17,7 +17,7 @@ You may store your roms in a preferred place such as sd:/noods/roms, sd:/noods/n
 Wii remote, Gamecube controller, Wii Classic controller, USB game controllers and USB keyboards are supported.
 
 ## Building
-Needs devkitPPC, [libogc2](https://github.com/extremscorner/libogc2) (with its libfat) and the `ppc-libpng` and `ppc-zlib`
+Needs devkitPPC, [libogc](https://github.com/devkitPro/libogc) (with its libfat) and the `ppc-libpng` and `ppc-zlib`
 portlibs. The input, update and keyboard libraries are git submodules:
 ```
 git clone --recurse-submodules https://github.com/radicalten/NooDS-Wii.git

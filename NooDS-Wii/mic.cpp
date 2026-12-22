@@ -26,10 +26,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "wii_os.h"
+
 extern "C" {
 #include <input_usbmic.h>
 #include <input_wiispeak.h>
-#include "wii_os.h"
 }
 
 #include "core.h"

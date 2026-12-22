@@ -6,7 +6,7 @@ on:
 jobs:
   build-wii:
     runs-on: ubuntu-latest
-    container: ghcr.io/extremscorner/libogc2:latest
+    container: devkitpro/devkitppc:latest
     steps:
     - name: Checkout
       uses: actions/checkout@v6
