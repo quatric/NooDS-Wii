@@ -36,8 +36,6 @@ In a tree that is already cloned, run `git submodule update --init`. Parts can b
 The update check looks at the releases of `radicalten/NooDS-Wii`; `make UPDATE_OWNER=name` points it at a fork. The version it
 compares with comes from the git tag, or from the `VERSION` file.
 
-Dolphin 2609 and older do not start libogc2 builds. `tools/dolphin-harness` has a patch that does.
-
 ## Microphone
 A Wii Speak or a USB microphone is used as the DS microphone. It is looked for when a DS game starts, and can be turned off in the
 audio settings. The Wii Speak needs its firmware in `sd:/noods/pmic_firm.bin`, which is not included.
